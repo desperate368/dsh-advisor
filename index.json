@@ -1,0 +1,89 @@
+{
+  "format": 1,
+  "title": {
+    "en": "DSH Advisor",
+    "zh": "DSH 顾问"
+  },
+  "description": {
+    "en": "Plugins by desperate368 for DeepSeek Harness.",
+    "zh": "desperate368 的 DeepSeek Harness 插件索引。"
+  },
+  "metadata": {
+    "categories": {
+      "review": {
+        "title": {
+          "en": "Review & advice",
+          "zh": "审阅与建议"
+        }
+      }
+    },
+    "labels": {
+      "advisor": {
+        "title": {
+          "en": "Advisor",
+          "zh": "顾问"
+        }
+      },
+      "web-ui": {
+        "title": {
+          "en": "Web UI",
+          "zh": "带界面"
+        }
+      },
+      "tool-free": {
+        "title": {
+          "en": "Tool-free",
+          "zh": "无工具"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-advisor",
+      "title": {
+        "en": "Advisor — 顾问",
+        "zh": "顾问 · dsh-advisor"
+      },
+      "description": {
+        "en": "A second, tool-free model reviews the main model's work on demand or periodically. Settings page + composer model-menu picker, separate advisor model and reasoning level.",
+        "zh": "第二位只读、无工具的顾问模型：主模型可按需调用，或每隔 N 步自动审阅、交付前兜底。带原生设置页和输入框模型菜单选择面板，可单独指定顾问模型与推理等级。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSJub25lIj4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNCIgZmlsbD0iIzE3MjAzMyIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjE5IiBzdHJva2U9IiM4REIzRkYiIHN0cm9rZS13aWR0aD0iMi41Ii8+CiAgPHBhdGggZD0iTTM5LjUgMjQuNUwzNS41IDM1LjVMMjQuNSAzOS41TDI4LjUgMjguNUwzOS41IDI0LjVaIiBmaWxsPSIjOERCM0ZGIi8+CiAgPGNpcmNsZSBjeD0iMzIiIGN5PSIzMiIgcj0iMi40IiBmaWxsPSIjMTcyMDMzIi8+CiAgPHBhdGggZD0iTTMyIDlWMTVNMzIgNDlWNTVNOSAzMkgxNU00OSAzMkg1NSIgc3Ryb2tlPSIjRDdFNEZGIiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo=",
+      "author": "desperate368",
+      "homepage": "https://github.com/desperate368/dsh-advisor#readme",
+      "repository": {
+        "url": "https://github.com/desperate368/dsh-advisor"
+      },
+      "metadata": {
+        "category": "review",
+        "labels": [
+          "advisor",
+          "web-ui",
+          "tool-free"
+        ],
+        "keywords": [
+          "advisor",
+          "consult",
+          "review",
+          "second model",
+          "reasoning"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1797502028,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/desperate368/dsh-advisor",
+            "commit": "d7537623d15e36ca782285428f1030b1e727ab65"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}
