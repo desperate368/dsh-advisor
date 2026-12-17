@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Advisor",
+    "description": "Consult a separate tool-free model at any point with the advisor tool, or have it review the transcript every few steps and before delivery. It only returns advice.",
+    "detail": "docs/DETAIL.md"
+  }
+}
