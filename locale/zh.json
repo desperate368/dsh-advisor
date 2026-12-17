@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "顾问",
+    "description": "主模型可在任意时刻用零参数 advisor 工具请另一个不调用工具的模型审阅；也可设为每隔若干步及交付前自动审阅，只返回建议。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
