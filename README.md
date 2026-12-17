@@ -34,11 +34,14 @@
 ### 通过插件索引安装（推荐）
 
 1. 打开 DSH 的 **插件** → **实验性插件**，启用 **自定义插件索引**（Custom plugin indexes）。
-2. 打开 **发现** → **添加索引源**，填入本仓库地址：
+2. 打开 **发现** → **添加索引源**，填入索引文件的直达地址（必须是 JSON 文件，不是仓库网页）：
 
    ```
-   https://github.com/desperate368/dsh-advisor
+   https://raw.githubusercontent.com/desperate368/dsh-advisor/main/index.json
    ```
+
+   如果本机访问 `raw.githubusercontent.com` 不稳定，可以用同一文件的 jsDelivr 镜像：
+   `https://cdn.jsdelivr.net/gh/desperate368/dsh-advisor@main/index.json`
 
 3. 在 **发现** 里找到「顾问」并安装。
 
