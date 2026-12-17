@@ -1,0 +1,10 @@
+- insert:
+    - id: advisor
+      name: dsh-advisor
+      config:
+        enabled: true
+        mode: tool
+        reviewEverySteps: 10
+        timeoutMs: 300000
+        maxOutputTokens: 8192
+        reasoningEffort: low
