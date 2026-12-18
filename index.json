@@ -73,11 +73,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1797502028,
+          "publishTimestamp": 1797565994,
           "source": {
             "type": "git",
             "url": "https://github.com/desperate368/dsh-advisor",
-            "commit": "d7537623d15e36ca782285428f1030b1e727ab65"
+            "commit": "76a0965f1cac55458092aff78d6e6c19a0cdd9d5"
           },
           "engines": {
             "dsh": "^0.3.0-rc.2"
