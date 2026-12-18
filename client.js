@@ -6,7 +6,7 @@
  * loader provides to every client plugin.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-advisor',
+  id: 'dsh-advisor',
   factory(require) {
     const React = require('react')
     const h = React.createElement
