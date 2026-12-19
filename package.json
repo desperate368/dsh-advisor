@@ -1,7 +1,7 @@
 {
   "name": "dsh-advisor",
-  "version": "0.2.0",
-  "description": "Advisor for DeepSeek Harness: a second, tool-free model reviews the main model's work — on demand (advisor tool) or periodically. Includes a settings page and a composer model-menu picker.",
+  "version": "0.2.1",
+  "description": "Advisor for DeepSeek Harness: a second, tool-free model reviews the main model's work — per session, on demand (advisor tool) or periodically, with a composer model-menu picker and a defaults settings page.",
   "type": "module",
   "engines": { "dsh": "^0.3.0-rc.2" },
   "exports": {
