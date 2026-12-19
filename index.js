@@ -9,7 +9,9 @@
  * `agent/turn-stopping` on the Cordis context.
  */
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-advisor'
@@ -34,6 +36,16 @@ const MAX_TRANSCRIPT_CHARS = 120_000
 const DEBUG_LOG = fileURLToPath(new URL('./advisor-debug.log', import.meta.url))
 const DEBUG_LOG_MAX_BYTES = 1_000_000
 let debugLogCheckedAt = 0
+
+// Per-conversation advisor settings live outside the profile config: turning the advisor on in
+// one window (session) must not turn it on anywhere else, and each session may pick its own
+// advisor model. The profile config holds defaults; this document holds only what a session
+// explicitly changed. It survives plugin reloads and DSH restarts.
+const SESSION_STORE_VERSION = 1
+const SESSION_STORE_FILE = (() => {
+  const home = (process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+  return join(home, 'state', 'dsh-advisor', 'sessions.json')
+})()
 
 function debug(stage, detail) {
   try {
@@ -124,7 +136,7 @@ function clampInteger(value, min, max, fallback) {
 function normalizeConfig(raw) {
   const c = raw && typeof raw === 'object' ? raw : {}
   return {
-    enabled: c.enabled !== false,
+    enabled: c.enabled === true,
     mode: c.mode === 'proactive' || c.mode === 'both' ? c.mode : 'tool',
     reviewEverySteps: clampInteger(c.reviewEverySteps, 1, MAX_EVERY, DEFAULT_EVERY),
     maxFinalReviews: clampInteger(c.maxFinalReviews, 1, 5, DEFAULT_MAX_FINAL_REVIEWS),
@@ -266,15 +278,113 @@ export function apply(ctx, rawConfig = {}) {
   // an old "hide advisor" mask behind after the mode has gone back to tool.
   const HIDE_TOOL_KEY = Symbol.for('dsh-advisor.hideTool.disposer')
 
+  // Loaded here, not at module load: a plugin reload reads the latest document again.
+  const sessionOverrides = loadSessionOverrides()
+
+  /** Per-session overrides are plain JSON: only fields the user actually set for one session. */
+  function loadSessionOverrides() {
+    try {
+      const doc = JSON.parse(readFileSync(SESSION_STORE_FILE, 'utf8').replace(/^\uFEFF/, ''))
+      if (!doc || doc.version !== SESSION_STORE_VERSION || !doc.sessions || typeof doc.sessions !== 'object' || Array.isArray(doc.sessions)) return {}
+      const out = {}
+      for (const [id, raw] of Object.entries(doc.sessions)) {
+        if (typeof id !== 'string' || !id) continue
+        const clean = sanitizeSessionOverride(raw)
+        if (clean) out[id] = clean
+      }
+      debug('sessionStore', `loaded ${Object.keys(out).length} session override(s)`)
+      return out
+    } catch (error) {
+      if (!error || error.code !== 'ENOENT') debug('sessionStore', `load failed: ${error && error.message ? error.message : String(error)}`)
+      return {}
+    }
+  }
+
+  function sanitizeSessionOverride(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const out = {}
+    if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled
+    if (raw.mode === 'tool' || raw.mode === 'proactive' || raw.mode === 'both') out.mode = raw.mode
+    if (Number.isInteger(raw.reviewEverySteps) && raw.reviewEverySteps >= 1 && raw.reviewEverySteps <= MAX_EVERY) out.reviewEverySteps = raw.reviewEverySteps
+    if (raw.advisorModel === null) out.advisorModel = null
+    else if (typeof raw.advisorModel === 'string' && parseModelKey(raw.advisorModel)) out.advisorModel = raw.advisorModel
+    if (typeof raw.reasoningEffort === 'string' && raw.reasoningEffort.trim()) out.reasoningEffort = raw.reasoningEffort.trim()
+    return Object.keys(out).length > 0 ? out : null
+  }
+
+  function saveSessionOverrides() {
+    try {
+      mkdirSync(dirname(SESSION_STORE_FILE), { recursive: true })
+      const temp = `${SESSION_STORE_FILE}.${process.pid}.tmp`
+      writeFileSync(temp, JSON.stringify({ version: SESSION_STORE_VERSION, sessions: sessionOverrides }, null, 2) + '\n', 'utf8')
+      renameSync(temp, SESSION_STORE_FILE)
+    } catch (error) {
+      debug('sessionStore', `save failed: ${error && error.message ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Fields that can differ per session. `enabled` is per-session only and starts false for
+   * every session; the rest falls back to the profile's configured defaults when not set.
+   */
+  function sessionFields(sessionId) {
+    const ov = sessionOverrides[sessionId] || {}
+    const own = key => Object.prototype.hasOwnProperty.call(ov, key)
+    return {
+      enabled: ov.enabled === true,
+      mode: own('mode') ? ov.mode : defaults.mode,
+      reviewEverySteps: own('reviewEverySteps') ? ov.reviewEverySteps : defaults.reviewEverySteps,
+      advisorModel: own('advisorModel') ? ov.advisorModel : defaults.advisorModel,
+      reasoningEffort: own('reasoningEffort') ? ov.reasoningEffort : defaults.reasoningEffort,
+    }
+  }
+
+  function findLiveAgent(sessionId) {
+    try {
+      const agentsService = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+      const direct = agentsService && typeof agentsService.get === 'function' ? agentsService.get(sessionId) : undefined
+      if (direct) return direct
+      const all = agentsService && typeof agentsService.list === 'function' ? agentsService.list() : []
+      return all.find(a => a && (a.id === sessionId || (a.session && a.session.id === sessionId)))
+    } catch { return undefined }
+  }
+
+  /**
+   * Merge a validated patch into ONE session's stored settings, and into its live state when
+   * its agent is loaded. Other sessions are not touched. An undefined value removes an override
+   * and returns that field to the configured default.
+   */
+  function applySessionOverrides(sessionId, patch) {
+    const next = { ...(sessionOverrides[sessionId] || {}) }
+    for (const [key, value] of Object.entries(patch || {})) {
+      if (value === undefined) delete next[key]
+      else next[key] = value
+    }
+    if (Object.keys(next).length > 0) sessionOverrides[sessionId] = next
+    else delete sessionOverrides[sessionId]
+    saveSessionOverrides()
+    const live = states.get(sessionId)
+    if (live) Object.assign(live, sessionFields(sessionId))
+    const agent = findLiveAgent(sessionId) || (live && live.agent)
+    if (agent) { try { syncToolVisibility(agent) } catch { /* visibility is best effort */ } }
+    return sessionFields(sessionId)
+  }
+
+  function clearSessionOverrides(sessionId) {
+    return applySessionOverrides(sessionId, {
+      enabled: undefined,
+      mode: undefined,
+      reviewEverySteps: undefined,
+      advisorModel: undefined,
+      reasoningEffort: undefined,
+    })
+  }
+
   function stateFor(agent) {
     let s = states.get(agent.id)
     if (!s) {
       s = {
-        enabled: defaults.enabled,
-        mode: defaults.mode,
-        reviewEverySteps: defaults.reviewEverySteps,
-        advisorModel: defaults.advisorModel,
-        reasoningEffort: defaults.reasoningEffort,
+        ...sessionFields(agent.id),
         busy: false,
         agent,
       }
@@ -683,7 +793,6 @@ export function apply(ctx, rawConfig = {}) {
 
   function settingsSnapshot() {
     return {
-      enabled: defaults.enabled,
       mode: defaults.mode,
       reviewEverySteps: defaults.reviewEverySteps,
       maxFinalReviews: defaults.maxFinalReviews,
@@ -691,7 +800,13 @@ export function apply(ctx, rawConfig = {}) {
       maxOutputTokens: defaults.maxOutputTokens,
       advisorModel: defaults.advisorModel,
       reasoningEffort: defaults.reasoningEffort,
+      includeReasoning: defaults.includeReasoning,
     }
+  }
+
+  /** Effective advisor settings for one session: its overrides on top of the profile defaults. */
+  function sessionSettingsSnapshot(sessionId) {
+    return { ...settingsSnapshot(), ...sessionFields(sessionId) }
   }
 
   function mainDefaultSelection() {
@@ -800,7 +915,27 @@ export function apply(ctx, rawConfig = {}) {
       const url = new URL(req.url || '/', 'http://dsh-advisor.invalid')
       const sub = url.pathname.slice(ADVISOR_HTTP_BASE.length).replace(/^\/+/, '')
       if (req.method === 'GET' && (sub === '' || sub === 'settings')) {
-        sendJson(res, 200, { ok: true, config: settingsSnapshot(), defaultModel: mainDefaultSelection() })
+        const sessionId = (url.searchParams.get('sessionId') || '').trim()
+        debug('webApi.settings', `GET ${sessionId ? 'session' : 'defaults'} ${sessionId}`)
+        if (sessionId) {
+          sendJson(res, 200, {
+            ok: true,
+            scope: 'session',
+            sessionId,
+            config: sessionSettingsSnapshot(sessionId),
+            defaults: settingsSnapshot(),
+            defaultModel: mainDefaultSelection(),
+            overridden: Object.prototype.hasOwnProperty.call(sessionOverrides, sessionId),
+          })
+        } else {
+          sendJson(res, 200, {
+            ok: true,
+            scope: 'defaults',
+            config: settingsSnapshot(),
+            defaults: settingsSnapshot(),
+            defaultModel: mainDefaultSelection(),
+          })
+        }
         return
       }
       if (req.method === 'GET' && sub === 'models') {
@@ -837,9 +972,45 @@ export function apply(ctx, rawConfig = {}) {
           sendJson(res, 400, { ok: false, error: String(error && error.message ? error.message : error) })
           return
         }
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+        if (sessionId.length > 200 || /[\u0000-\u001f]/.test(sessionId)) {
+          sendJson(res, 400, { ok: false, error: 'invalid sessionId' })
+          return
+        }
         try {
-          await saveSettingsPatch(patch)
-          sendJson(res, 200, { ok: true, config: settingsSnapshot() })
+          if (sessionId) {
+            // Session saves must not touch the global plugin config: enabling the advisor in one
+            // window leaves every other window exactly as it was. Only the per-session fields are
+            // accepted here; timeouts and token budgets stay global defaults.
+            const sessionPatch = {}
+            for (const key of ['enabled', 'mode', 'reviewEverySteps', 'advisorModel', 'reasoningEffort']) {
+              if (Object.prototype.hasOwnProperty.call(patch, key)) sessionPatch[key] = patch[key]
+            }
+            applySessionOverrides(sessionId, sessionPatch)
+            debug('webApi.settings', `POST session ${sessionId} ${Object.keys(sessionPatch).join(',')}`)
+            sendJson(res, 200, {
+              ok: true,
+              scope: 'session',
+              sessionId,
+              config: sessionSettingsSnapshot(sessionId),
+              defaults: settingsSnapshot(),
+              defaultModel: mainDefaultSelection(),
+              overridden: true,
+            })
+          } else {
+            // No sessionId means the global "defaults for new sessions" page. Enabled is
+            // deliberately per-session only, so a default save never changes it.
+            delete patch.enabled
+            await saveSettingsPatch(patch)
+            debug('webApi.settings', `POST defaults ${Object.keys(patch).join(',')}`)
+            sendJson(res, 200, {
+              ok: true,
+              scope: 'defaults',
+              config: settingsSnapshot(),
+              defaults: settingsSnapshot(),
+              defaultModel: mainDefaultSelection(),
+            })
+          }
         } catch (error) {
           debug('webApi.save', String(error && error.stack ? error.stack : error))
           sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
@@ -883,17 +1054,17 @@ export function apply(ctx, rawConfig = {}) {
       handler: (invocation) => {
         try {
           const agent = invocation.agent
+          const sessionId = agent.id
           const s = stateFor(agent)
           const raw = String(invocation.rawInput || '').trim()
           const tokens = raw ? raw.split(/\s+/) : []
           const action = (tokens[0] || 'status').toLowerCase()
-          if (action === 'on' || action === 'enable') { s.enabled = true; return { kind: 'success', text: 'Advisor 已开启（本会话）。' } }
-          if (action === 'off' || action === 'disable') { s.enabled = false; syncToolVisibility(agent); return { kind: 'success', text: 'Advisor 已关闭（本会话）。' } }
+          if (action === 'on' || action === 'enable') { applySessionOverrides(sessionId, { enabled: true }); return { kind: 'success', text: 'Advisor 已开启（仅本会话）。' } }
+          if (action === 'off' || action === 'disable') { applySessionOverrides(sessionId, { enabled: false }); return { kind: 'success', text: 'Advisor 已关闭（仅本会话）。' } }
           if (action === 'mode') {
             const mode = (tokens[1] || '').toLowerCase()
             if (!['tool', 'proactive', 'both'].includes(mode)) return { kind: 'error', text: `模式必须是 tool、proactive 或 both。${usage}` }
-            s.mode = mode
-            syncToolVisibility(agent)
+            applySessionOverrides(sessionId, { mode })
             return { kind: 'success', text: mode === 'tool'
               ? 'Advisor 模式：tool。主模型可在需要时调用零参数 advisor 工具。'
               : mode === 'proactive'
@@ -903,42 +1074,37 @@ export function apply(ctx, rawConfig = {}) {
           if (action === 'every') {
             const n = Number(tokens[1])
             if (!Number.isSafeInteger(n) || n < 1 || n > MAX_EVERY) return { kind: 'error', text: `间隔必须是 1..${MAX_EVERY} 的整数。${usage}` }
-            s.reviewEverySteps = n
+            applySessionOverrides(sessionId, { reviewEverySteps: n })
             return { kind: 'success', text: `Advisor 审阅间隔已设为每 ${n} 个助手步骤。` }
           }
           if (action === 'model') {
             if (tokens.length < 2 || tokens[1] === 'default' || tokens[1] === 'inherit') {
-              s.advisorModel = null
+              applySessionOverrides(sessionId, { advisorModel: null })
               return { kind: 'success', text: 'Advisor 模型恢复为继承主会话当前模型。' }
             }
             const key = tokens.slice(1).join(' ')
             if (!parseModelKey(key)) return { kind: 'error', text: `模型格式应为 provider/model。${usage}` }
-            s.advisorModel = key
+            applySessionOverrides(sessionId, { advisorModel: key })
             return { kind: 'success', text: `Advisor 模型已设为 ${key}（仅本会话）。` }
           }
           if (action === 'effort') {
             const value = (tokens[1] || '').trim()
             if (!value || value === 'default' || value === 'inherit') {
-              s.reasoningEffort = defaults.reasoningEffort
+              applySessionOverrides(sessionId, { reasoningEffort: undefined })
               return { kind: 'success', text: `Advisor 思考等级恢复为 ${s.reasoningEffort}。` }
             }
-            s.reasoningEffort = value
+            applySessionOverrides(sessionId, { reasoningEffort: value })
             return { kind: 'success', text: `Advisor 思考等级已设为 ${value}（仅本会话）。` }
           }
           if (action === 'reset') {
-            s.enabled = defaults.enabled
-            s.mode = defaults.mode
-            s.reviewEverySteps = defaults.reviewEverySteps
-            s.advisorModel = defaults.advisorModel
-            s.reasoningEffort = defaults.reasoningEffort
-            syncToolVisibility(agent)
-            return { kind: 'success', text: 'Advisor 已恢复默认设置。' }
+            clearSessionOverrides(sessionId)
+            return { kind: 'success', text: 'Advisor 已恢复默认设置（本会话关闭）。' }
           }
           if (action === 'status' || action === 'help' || action === '?') {
             const main = lastModelSelection(agent)
             const route = s.advisorModel || (main ? `${main.provider}/${main.model}（继承主模型）` : '未知（尚无模型请求）')
             return { kind: 'success', text: [
-              `Advisor: ${s.enabled ? '开启' : '关闭'} · 模式 ${s.mode}`,
+              `Advisor（本会话）: ${s.enabled ? '开启' : '关闭'} · 模式 ${s.mode}`,
               `自动审阅间隔: 每 ${s.reviewEverySteps} 个助手步骤${s.mode === 'tool' ? '（当前模式不使用）' : ''}`,
               `模型: ${route}`,
               `思考等级: ${s.reasoningEffort || '模型默认'}`,
