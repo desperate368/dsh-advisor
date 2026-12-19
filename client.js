@@ -18,8 +18,10 @@ window.__ModuleLoader__.load({
       nav: '顾问',
       title: '顾问功能',
       introTip: '让另一个模型担任顾问，审阅主模型的工作并给出建议。',
+      defaultsNote: '以下是所有会话的默认值（未单独设置的会话沿用）。每个会话的开关、顾问模型、介入方式与审阅间隔，请在输入框的模型菜单 → 顾问 中单独设置，互不影响。',
+      sessionOnly: '仅本会话生效',
       enable: '顾问',
-      enableTip: '关闭后所有会话都不使用顾问。',
+      enableTip: '顾问按会话单独开关。',
       mode: '顾问介入方式',
       modeTip: '选择顾问什么时候查看主模型的工作。',
       modeTool: '主模型按需调用',
@@ -51,8 +53,10 @@ window.__ModuleLoader__.load({
       nav: 'Advisor',
       title: 'Advisor',
       introTip: 'Let another model serve as advisor, review the main model\'s work and return advice.',
+      defaultsNote: 'These are defaults for all sessions (sessions without an override use them). Turn the advisor on, pick its model, and change its mode or interval per session in the composer model menu → Advisor; sessions never affect one another.',
+      sessionOnly: 'Applies to this session only',
       enable: 'Advisor',
-      enableTip: 'When off, the advisor is not used in any session.',
+      enableTip: 'The advisor is switched on per session.',
       mode: 'Intervention',
       modeTip: 'Choose when the advisor looks at the main model\'s work.',
       modeTool: 'On demand by the main model',
@@ -103,6 +107,7 @@ window.__ModuleLoader__.load({
 .dsh-advisor-status{margin:-4px 2px 12px;font-size:12px;color:var(--dsw-alias-label-secondary);min-height:0}
 .dsh-advisor-error{color:var(--dsw-alias-state-error-primary)}
 .dsh-advisor-loading{color:var(--dsw-alias-label-secondary);font-size:13px;margin:0}
+.dsh-advisor-note{margin:-8px 0 14px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.55;max-width:640px}
 .dsh-advisor-info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));cursor:help;border-radius:50%}
 .dsh-advisor-info:hover{color:var(--dsw-alias-label-secondary)}
 .dsh-advisor-info:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
@@ -119,6 +124,7 @@ window.__ModuleLoader__.load({
 /* The model menu's detail pane is normally 240px wide; widen only while our picker is shown. */
 [data-model-menu]:has(.dsh-advisor-pane){width:min(340px,calc(100vw - 24px))}
 .dsh-advisor-pane-title{margin:0 8px 6px;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.dsh-advisor-pane-scope{margin:-2px 8px 6px;font-size:11px;color:var(--dsw-alias-label-secondary)}
 .dsh-advisor-search{display:block;width:calc(100% - 16px);margin:0 8px 6px;height:32px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:0 10px;font:inherit;font-size:12px}
 .dsh-advisor-picklist{max-height:204px;overflow-y:auto;padding:0 0 2px;scrollbar-width:thin}
 .dsh-advisor-pickgroup{margin:6px 8px 2px;font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary);font-weight:500}
@@ -137,6 +143,10 @@ window.__ModuleLoader__.load({
 .dsh-advisor-effort:disabled{opacity:.55;cursor:default}
 .dsh-advisor-pane button:focus-visible,.dsh-advisor-pane input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 .dsh-advisor-pane-status{margin:4px 8px 0;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.dsh-advisor-pane-options{margin-top:6px;padding:6px 8px 0;border-top:1px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:4px}
+.dsh-advisor-pane-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px}
+.dsh-advisor-pane-label{font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.dsh-advisor-pane-select{min-width:0;max-width:210px;height:30px;font-size:12px}
 .dsh-advisor-muted{color:var(--dsw-alias-label-secondary);font-size:12px}
 `
 
@@ -155,16 +165,22 @@ window.__ModuleLoader__.load({
       return data
     }
 
-    function useAdvisorData() {
+    /**
+     * With a sessionId, reads and saves that session's advisor settings. Without one, reads and
+     * saves the profile-level defaults used by sessions that have no override of their own.
+     */
+    function useAdvisorData(sessionId) {
       const [snapshot, setSnapshot] = useState(null)
       const [providers, setProviders] = useState([])
       const [error, setError] = useState('')
       const [saving, setSaving] = useState(false)
+      const scope = typeof sessionId === 'string' && sessionId ? sessionId : ''
+      const settingsPath = scope ? '/settings?sessionId=' + encodeURIComponent(scope) : '/settings'
 
       const reload = useCallback(async () => {
         try {
           const [settings, catalogue] = await Promise.all([
-            requestJson('/settings'),
+            requestJson(settingsPath),
             requestJson('/models'),
           ])
           setSnapshot(settings)
@@ -173,18 +189,22 @@ window.__ModuleLoader__.load({
         } catch (err) {
           setError(String(err && err.message ? err.message : err))
         }
-      }, [])
+      }, [settingsPath])
 
-      useEffect(() => { void reload() }, [reload])
+      useEffect(() => {
+        setSnapshot(null)
+        void reload()
+      }, [reload])
 
       const save = useCallback(async (patch) => {
         setSaving(true)
         setError('')
         try {
-          const result = await requestJson('/settings', { method: 'POST', body: JSON.stringify(patch) })
-          setSnapshot(previous => previous ? { ...previous, config: result.config } : previous)
+          const payload = scope ? { sessionId: scope, patch } : patch
+          const result = await requestJson('/settings', { method: 'POST', body: JSON.stringify(payload) })
+          setSnapshot(previous => previous ? { ...previous, ...result } : result)
           try {
-            const fresh = await requestJson('/settings')
+            const fresh = await requestJson(settingsPath)
             setSnapshot(fresh)
           } catch { /* the accepted response is enough for this render */ }
         } catch (err) {
@@ -192,7 +212,7 @@ window.__ModuleLoader__.load({
         } finally {
           setSaving(false)
         }
-      }, [])
+      }, [scope, settingsPath])
 
       return { snapshot, providers, error, saving, reload, save }
     }
@@ -311,8 +331,7 @@ window.__ModuleLoader__.load({
         setDraft(previous => ({ ...previous, ...patch }))
         void save(patch)
       }
-      const enabled = draft.enabled === true
-      const locked = !enabled || saving
+      const locked = saving
       const modeIsPeriodic = draft.mode === 'proactive' || draft.mode === 'both'
       const allModelValues = useMemo(() => {
         const values = new Set()
@@ -343,17 +362,9 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dsh-advisor-settings' },
         h('style', null, CSS),
         h('h2', null, t('title'), h(InfoTip, { text: t('introTip') })),
+        h('p', { className: 'dsh-advisor-note' }, t('defaultsNote')),
         h('div', { className: 'dsh-advisor-card' },
           h('div', { className: 'dsh-advisor-row' },
-            h('div', { className: 'dsh-advisor-label' }, t('enable'), h(InfoTip, { text: t('enableTip') })),
-            h('div', { className: 'dsh-advisor-control' },
-              h(Switch, {
-                checked: enabled,
-                disabled: saving,
-                label: t('enable'),
-                onChange: checked => commit({ enabled: checked }),
-              }))),
-          h('div', { className: 'dsh-advisor-row' + (!enabled ? ' dsh-advisor-dim' : '') },
             h('div', { className: 'dsh-advisor-label' }, t('mode'), h(InfoTip, { text: t('modeTip') })),
             h('div', { className: 'dsh-advisor-control' },
               h('select', {
@@ -363,13 +374,13 @@ window.__ModuleLoader__.load({
                 disabled: locked,
                 onChange: event => commit({ mode: event.target.value }),
               }, modeOptions))),
-          modeIsPeriodic ? h('div', { className: 'dsh-advisor-row' + (!enabled ? ' dsh-advisor-dim' : '') },
+          modeIsPeriodic ? h('div', { className: 'dsh-advisor-row' },
             h('div', { className: 'dsh-advisor-label' }, t('interval'), h(InfoTip, { text: t('intervalTip') })),
             h('div', { className: 'dsh-advisor-control' },
               h(NumberField, { value: draft.reviewEverySteps, disabled: locked, onCommit: n => commit({ reviewEverySteps: n }) }),
               h('span', { className: 'dsh-advisor-steps' }, t('steps')))) : null),
         h('div', { className: 'dsh-advisor-card' },
-          h('div', { className: 'dsh-advisor-row' + (!enabled ? ' dsh-advisor-dim' : '') },
+          h('div', { className: 'dsh-advisor-row' },
             h('div', { className: 'dsh-advisor-label' }, t('model'), h(InfoTip, { text: t('modelTip') })),
             h('div', { className: 'dsh-advisor-control' },
               h('select', {
@@ -379,7 +390,7 @@ window.__ModuleLoader__.load({
                 disabled: locked,
                 onChange: event => commit({ advisorModel: event.target.value || null }),
               }, modelOptions))),
-          h('div', { className: 'dsh-advisor-row' + (!enabled ? ' dsh-advisor-dim' : '') },
+          h('div', { className: 'dsh-advisor-row' },
             h('div', { className: 'dsh-advisor-label' }, t('effort'), h(InfoTip, { text: t('effortTip') })),
             h('div', { className: 'dsh-advisor-control' },
               effortList.length > 0
@@ -411,7 +422,7 @@ window.__ModuleLoader__.load({
 
     function AdvisorMenuOption(props) {
       const t = props.t || props.advisorT
-      const data = useAdvisorData()
+      const data = useAdvisorData(props.sessionId)
       const origin = props.useSessions
         ? props.useSessions(state => state.byId[props.sessionId] && state.byId[props.sessionId].origin)
         : undefined
@@ -494,6 +505,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dsh-advisor-pane' },
         h('style', null, CSS),
         h('div', { className: 'dsh-advisor-pane-title' }, t('pickAdvisor')),
+        h('div', { className: 'dsh-advisor-pane-scope' }, t('sessionOnly')),
         showSearch ? h('input', {
           className: 'dsh-advisor-search',
           type: 'search',
@@ -524,6 +536,26 @@ window.__ModuleLoader__.load({
               disabled: saving,
               onClick: () => commit({ reasoningEffort: e.id }),
             }, e.name || e.id)))) : null,
+        enabled ? h('div', { className: 'dsh-advisor-pane-options' },
+          h('div', { className: 'dsh-advisor-pane-row' },
+            h('span', { className: 'dsh-advisor-pane-label' }, t('mode')),
+            h('select', {
+              className: 'dsh-advisor-select dsh-advisor-pane-select',
+              'aria-label': t('mode'),
+              value: draft.mode,
+              disabled: saving,
+              onChange: event => commit({ mode: event.target.value }),
+            }, [
+              h('option', { key: 'tool', value: 'tool' }, t('modeTool')),
+              h('option', { key: 'proactive', value: 'proactive' }, t('modeProactive')),
+            ].concat(draft.mode === 'both' ? [h('option', { key: 'both', value: 'both' }, t('modeBoth'))] : []))),
+          (draft.mode === 'proactive' || draft.mode === 'both')
+            ? h('div', { className: 'dsh-advisor-pane-row' },
+              h('span', { className: 'dsh-advisor-pane-label' }, t('interval')),
+              h('span', { className: 'dsh-advisor-steps' },
+                h(NumberField, { value: draft.reviewEverySteps, disabled: saving, onCommit: n => commit({ reviewEverySteps: n }) }),
+                ' ', t('steps')))
+            : null) : null,
         (error || saving) ? h('div', { className: 'dsh-advisor-pane-status' + (error ? ' dsh-advisor-error' : ''), role: 'status' },
           error ? t('failed') + error : t('saving')) : null,
       )
@@ -531,7 +563,7 @@ window.__ModuleLoader__.load({
 
     function AdvisorMenuPane(props) {
       const t = props.t || props.advisorT
-      const data = useAdvisorData()
+      const data = useAdvisorData(props.sessionId)
       const projection = props.useProjection ? props.useProjection('modelSelection') : undefined
       if (!data.snapshot) {
         return h('div', { className: 'dsh-advisor-pane' },
