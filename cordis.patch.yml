@@ -2,7 +2,7 @@
     - id: advisor
       name: dsh-advisor
       config:
-        enabled: true
+        enabled: false
         mode: tool
         reviewEverySteps: 10
         timeoutMs: 300000
